@@ -474,8 +474,9 @@ def _boot_id():
         return ""
 
 
-def _nic_tx_bytes():
-    """整机出站字节：所有非 lo 网卡 TX 之和。读不到返回 None（非 Linux / 无权限）。"""
+def _nic_bytes(kind="tx"):
+    """整机网卡字节：所有非 lo 网卡的 TX 或 RX 之和。读不到返回 None。"""
+    idx = 8 if kind == "tx" else 0
     try:
         total = 0
         with open("/proc/net/dev") as fh:
@@ -488,10 +489,15 @@ def _nic_tx_bytes():
                 f = rest.split()
                 if len(f) < 9:
                     continue
-                total += int(f[8])          # TX bytes
+                total += int(f[idx])
         return total
     except (OSError, ValueError):
         return None
+
+
+def _nic_tx_bytes():
+    """整机出站字节（兼容旧调用）。"""
+    return _nic_bytes("tx")
 
 
 def _usage_state_path():
@@ -519,36 +525,58 @@ def _save_usage_state(st):
         log(f"[warn] 写入用量状态失败 {p}: {e}")
 
 
-def egress_month_bytes():
-    """本月整机出站字节（跨重启累加、按自然月归零）。读不到网卡时返回 None。
+def month_usage():
+    """本月的 (上传, 下载) 字节，网卡口径，跨重启累加、按自然月归零。
 
-    状态字段：
-      offset      历次开机累计的基线（重启后把上次开机的 last_raw 并入）
-      last_raw    本次开机最后一次读到的网卡 TX
-      boot_id     用来识别重启
-      month       当前月份 "YYYY-MM"
-      month_base  本月起点对应的累计值
+    上传 = 网卡 RX（客户端发给服务器），下载 = 网卡 TX（服务器发给客户端）。
+    两者必须用同一时间口径：早先实现里 upload 取 Xray 内存计数（重启归零）、
+    download 取月度网卡计数（按月归零），订阅里显示的是两个周期的和，
+    会出现"昨天 33 GB、今天 9.9 GB"这种跳变。
+
+    状态字段（下载无前缀，上传用 rx_ 前缀，兼容旧版本写下的文件）：
+      offset / last_raw / boot_id / month / month_base
     """
-    raw = _nic_tx_bytes()
-    if raw is None:
+    tx_raw = _nic_bytes("tx")
+    rx_raw = _nic_bytes("rx")
+    if tx_raw is None and rx_raw is None:
         return None
+
     st = _load_usage_state()
     bid = _boot_id()
-    if st.get("boot_id") != bid:
-        # 重启过：上次开机累计到的量并入基线
-        st["offset"] = int(st.get("offset", 0) or 0) + int(st.get("last_raw", 0) or 0)
-        st["boot_id"] = bid
-        st["last_raw"] = raw
-    total = int(st.get("offset", 0) or 0) + raw
-    month = time.strftime("%Y-%m")
-    if st.get("month") != month:
-        st["month"] = month
-        st["month_base"] = total
-    if "month_base" not in st:
-        st["month_base"] = total
-    st["last_raw"] = raw
+    month_now = time.strftime("%Y-%m")
+
+    def roll(pre, raw):
+        if raw is None:
+            return None
+        bkey = pre + "boot_id"
+        okey = pre + "offset"
+        lkey = pre + "last_raw"
+        mkey = pre + "month"
+        mbase = pre + "month_base"
+        if st.get(bkey) != bid:
+            # 重启过：上次开机累计到的量并入基线
+            st[okey] = int(st.get(okey, 0) or 0) + int(st.get(lkey, 0) or 0)
+            st[bkey] = bid
+            st[lkey] = raw
+        total = int(st.get(okey, 0) or 0) + raw
+        if st.get(mkey) != month_now:
+            st[mkey] = month_now
+            st[mbase] = total
+        if mbase not in st:
+            st[mbase] = total
+        st[lkey] = raw
+        return max(0, total - int(st[mbase]))
+
+    down = roll("", tx_raw)       # 服务器 → 客户端（计费方向）
+    up = roll("rx_", rx_raw)      # 客户端 → 服务器
     _save_usage_state(st)
-    return max(0, total - int(st["month_base"]))
+    return (up, down)
+
+
+def egress_month_bytes():
+    """本月整机出站字节（兼容旧调用）。读不到网卡时返回 None。"""
+    mu = month_usage()
+    return None if mu is None else mu[1]
 
 
 # ---------------- App / Handler ----------------
@@ -656,11 +684,15 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             stats = {}
         st = stats.get(email, {"up": 0, "down": 0})
-        # 下载量优先用整机出站（网卡口径，跨重启累加）；读不到才退回 Xray 计数。
-        # 这样订阅里显示的"本月已用"不会因为重启 xray 而归零。
-        nic = egress_month_bytes()
-        down_show = nic if nic is not None else st["down"]
-        parts = [f"upload={st['up']}", f"download={down_show}"]
+        # 上传/下载都取「本月网卡口径」：同一时间段、跨重启不归零。
+        # 早先是 upload 取 Xray 内存计数（重启归零）+ download 取月度计数，
+        # 两个周期相加会让订阅里出现"昨天 33GB、今天 9.9GB"的跳变。
+        mu = month_usage()
+        if mu is not None and mu[0] is not None and mu[1] is not None:
+            up_show, down_show = mu
+        else:
+            up_show, down_show = st["up"], st["down"]
+        parts = [f"upload={up_show}", f"download={down_show}"]
         users = load_users()
         meta = users.get("_meta", {}) or {}
         u = users.get(email, {}) or {}
