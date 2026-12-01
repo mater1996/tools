@@ -464,6 +464,21 @@ def query_user_stats(xray_bin, api_addr="127.0.0.1:10085", ttl=60):
 # 目的：Xray 的用户计数存在内存里，重启即清零；订阅里显示"本月已用"应该是
 # 整机累计，且要跨重启、跨月正确。这里直接读 /proc/net/dev，落盘累加。
 USAGE_STATE = "/var/lib/xray-sub/usage.json"
+# 月度口径的时区。默认与云账单（GCP 免费额度按太平洋时间每月 1 日 00:00 重置）对齐，
+# 这样订阅面板和云控制台是同一时刻翻月。改成 "" 则用服务器本地时区。
+USAGE_MONTH_TZ = os.environ.get("XRAY_SUB_MONTH_TZ", "America/Los_Angeles")
+
+
+def _month_key():
+    """当前计费月份 "YYYY-MM"。按 USAGE_MONTH_TZ 计算，失败退回本地时区。"""
+    if USAGE_MONTH_TZ:
+        try:
+            from zoneinfo import ZoneInfo
+            import datetime as _dt
+            return _dt.datetime.now(ZoneInfo(USAGE_MONTH_TZ)).strftime("%Y-%m")
+        except Exception:
+            pass
+    return time.strftime("%Y-%m")
 
 
 def _boot_id():
@@ -543,7 +558,14 @@ def month_usage():
 
     st = _load_usage_state()
     bid = _boot_id()
-    month_now = time.strftime("%Y-%m")
+    month_now = _month_key()
+    # 时区口径切换时（本地 → 太平洋）可能出现"已记到下个月"的情况，
+    # 这时不回退，避免同一天被归零两次；等到真正翻月时自然对齐。
+    for _pre in ("", "rx_"):
+        _prev = st.get(_pre + "month")
+        if _prev and _prev > month_now:
+            month_now = _prev
+            break
 
     def roll(pre, raw):
         if raw is None:

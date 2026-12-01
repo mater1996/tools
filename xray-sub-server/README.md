@@ -140,6 +140,12 @@ xray-sub rename Materonix-JP
 **注意客户端显示的"已用"是 upload + download。** 云厂商（GCP 等）只对出站（`download`）计费，
 所以进度条会比账单口径大，因为把免费的上传也算进去了。
 
+**月度切换时区默认按美国太平洋时间**（`XRAY_SUB_MONTH_TZ=America/Los_Angeles`），
+与 GCP 免费额度的重置时刻一致（北京时间每月 1 日 16:00，夏令时期间 15:00）。
+这样订阅面板和云控制台是同一时刻翻月，不用在两个地方对两套数字。
+
+想改回服务器本地时区：在 systemd unit 里加 `Environment=XRAY_SUB_MONTH_TZ=`（设为空）。
+
 口径差异：
 
 | 项 | 网卡口径 | 账单口径 |
