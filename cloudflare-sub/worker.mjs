@@ -38,7 +38,7 @@ export default {
       const yamlJson = value => JSON.stringify(value).replace(/[\u0085\u2028\u2029]/g, character => `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`);
       const names = nodes.map(node => yamlJson(node.name)).join('\n  - ');
       const body = template.replaceAll('__NODES_LIST__', () => names).replace('proxies: __NODES_CONFIG__', () => 'proxies: ' + yamlJson(nodes));
-      return new Response(body, { headers: { ...headers, 'Content-Type': 'text/yaml; charset=utf-8', 'Content-Disposition': 'attachment; filename="MaterOnix.yaml"; filename*=UTF-8\'\'MaterOnix.yaml' } });
+      return new Response(body, { headers: { ...headers, 'Content-Type': 'text/yaml; charset=utf-8', 'Content-Disposition': 'attachment; filename="MaterOnix"; filename*=UTF-8\'\'MaterOnix' } });
     } catch {
       return fail(503);
     }
