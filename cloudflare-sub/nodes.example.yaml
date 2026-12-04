@@ -1,0 +1,20 @@
+# 复制本文件为 nodes.local.yaml（chmod 600，已被 .gitignore 排除，不会入库），
+# 填入真实值后运行 ./sync.sh 即可更新 Cloudflare 订阅。
+# 每台 VPS 一条；uuid / reality 公钥 / short-id 属于客户端凭据，切勿提交到仓库。
+token: "至少 32 字符的高熵随机串（订阅令牌）"
+nodes:
+  - name: GCP-US
+    type: vless
+    server: 203.0.113.10
+    port: 443
+    uuid: "00000000-0000-4000-8000-000000000000"
+    network: tcp
+    udp: true
+    tls: true
+    flow: xtls-rprx-vision
+    servername: www.microsoft.com
+    client-fingerprint: chrome
+    reality-opts:
+      public-key: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      short-id: "00"
+  # 新增一台 VPS：复制上面这整段，改 name / server / port / uuid / reality-opts 即可。

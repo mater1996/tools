@@ -1,0 +1,9 @@
+.dev.vars*
+.env*
+.wrangler/
+node_modules/
+*.local.json
+*.local.yaml
+*.local.yml
+template.mjs
+nodes.json
